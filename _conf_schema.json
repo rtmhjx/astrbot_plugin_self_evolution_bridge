@@ -1,0 +1,54 @@
+{
+  "server_name": {
+    "type": "string",
+    "description": "注册到 AstrBot mcp_server.json 中的 MCP 服务名称（字母/数字/下划线/连字符）",
+    "default": "self_evolution_sandbox"
+  },
+  "preset": {
+    "type": "string",
+    "options": ["safe-rw", "sandbox-subagent"],
+    "description": "安全档位：safe-rw 仅开放读写改 3 工具；sandbox-subagent 额外开启 --subagent --sandbox-only（绝不暴露 lane apply）",
+    "default": "safe-rw"
+  },
+  "workspace_name": {
+    "type": "string",
+    "description": "相对工作区名（位于插件数据目录 workspaces/ 下，自动与 wse-data 隔离）",
+    "default": "default"
+  },
+  "workspace_root_override": {
+    "type": "string",
+    "description": "可选：显式指定独立的绝对工作区目录（留空则使用插件隔离工作区）",
+    "default": ""
+  },
+  "data_dir_override": {
+    "type": "string",
+    "description": "可选：显式指定独立的绝对数据与 lanes 目录（必须与工作区目录分离，留空自动分配）",
+    "default": ""
+  },
+  "node_command": {
+    "type": "string",
+    "description": "Node.js 24+ 可执行文件名或路径（默认 node，须符合 AstrBot stdio 白名单）",
+    "default": "node"
+  },
+  "wse_cli_path": {
+    "type": "string",
+    "description": "本地 cortico-wse.mjs 绝对路径（留空则通过 npx 调用 cortico-world-self-evolution）",
+    "default": ""
+  },
+  "sandbox_engine": {
+    "type": "string",
+    "options": ["auto", "podman", "docker", "bwrap", "wsl-bwrap"],
+    "description": "沙箱引擎选择（公共版默认 auto，不自动退回弱隔离）",
+    "default": "auto"
+  },
+  "bwrap_path": {
+    "type": "string",
+    "description": "可选：Linux AppArmor 宿主带外 bwrap 绝对路径（注入为 CORTICO_WSE_BWRAP_PATH）",
+    "default": ""
+  },
+  "max_wait_ms": {
+    "type": "int",
+    "description": "MCP 工具同步等待上限毫秒数（默认 25000，低于 AstrBot read_timeout_seconds）",
+    "default": 25000
+  }
+}
