@@ -175,13 +175,20 @@ class SelfEvolutionBridgePlugin(Star):
         try:
             st = await self.bridge.inspect_lane(lane_id)
             files = st.get("files") or []
+            hv = st.get("hostVerified") if isinstance(st.get("hostVerified"), dict) else {}
+            rlimit_applied = st.get("rlimitApplied") if "rlimitApplied" in st else hv.get("rlimitApplied")
+            rlimit_method = st.get("rlimitMethod") or hv.get("rlimitMethod")
             lines = [
                 f"Lane: {st.get('laneId')} | state={st.get('state')}",
                 f"Engine: {st.get('engine')} (Tier {st.get('tier')}, isolation={st.get('isolation')}, network={st.get('network')})",
+            ]
+            if rlimit_applied is not None or rlimit_method:
+                lines.append(f"Rlimit: applied={bool(rlimit_applied)} method={rlimit_method or 'unknown'}")
+            lines.extend([
                 f"BundleHash: {st.get('bundleHash') or '(none)'} (valid={st.get('bundleValid')})",
                 f"变更文件 ({len(files)}):",
                 *[f"  {item.get('status')} {item.get('path')}" for item in files[:25]],
-            ]
+            ])
             if len(files) > 25:
                 lines.append(f"  ... 其余 {len(files) - 25} 项省略")
             if st.get("bundleHash"):

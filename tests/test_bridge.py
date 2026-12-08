@@ -159,7 +159,7 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
             if "inspect" in argv:
                 return (
                     0,
-                    '{"laneId":"lane_abc123","state":"completed","engine":"bwrap","tier":"B-Linux","isolation":"namespace","network":"none","bundleHash":"' + "a" * 64 + '","bundleValid":true,"files":[{"status":"M","path":"demo.txt"}]}',
+                    '{"laneId":"lane_abc123","state":"completed","engine":"bwrap","tier":"B-Linux","isolation":"namespace","network":"none","rlimitApplied":true,"rlimitMethod":"prlimit","bundleHash":"' + "a" * 64 + '","bundleValid":true,"files":[{"status":"M","path":"demo.txt"}]}',
                     "",
                 )
             if "apply" in argv:
@@ -211,6 +211,7 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("lane_abc123", admin.text)
 
         await plugin.wse_inspect(admin, "lane_abc123")
+        self.assertIn("Rlimit: applied=True method=prlimit", admin.text)
         self.assertIn("demo.txt", admin.text)
         self.assertIn("/wse approve lane_abc123", admin.text)
 
