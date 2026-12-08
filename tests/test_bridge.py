@@ -2,27 +2,142 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
 import shutil
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from astrbot.core.agent.mcp_client import validate_mcp_stdio_config
+_PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
-from astrbot_plugin_self_evolution_bridge.bridge import (
-    PRESET_SAFE_RW,
-    PRESET_SANDBOX_SUBAGENT,
-    BridgeConfig,
-    BridgeError,
-    SelfEvolutionBridge,
-    build_mcp_server_config,
-    parse_node_major,
-    validate_bundle_hash,
-    validate_lane_id,
-)
-from astrbot_plugin_self_evolution_bridge.main import SelfEvolutionBridgePlugin
+try:
+    from astrbot.core.agent.mcp_client import validate_mcp_stdio_config
+except ImportError:  # Standalone CI / host without AstrBot installed
+    def _stub_validate_mcp_stdio_config(config: dict) -> None:
+        cmd = config.get("command")
+        if not isinstance(cmd, str) or not cmd.strip():
+            raise ValueError("MCP stdio server requires a non-empty command.")
+        if Path(cmd).name not in {"node", "npx", "uvx", "python", "python3"}:
+            raise ValueError(f"MCP stdio command `{cmd}` is not allowed.")
+        args = config.get("args", [])
+        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+            raise ValueError("MCP stdio args must be a list of strings.")
+        env = config.get("env")
+        if env is not None and (
+            not isinstance(env, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())
+        ):
+            raise ValueError("MCP stdio env keys and values must be strings.")
+
+    validate_mcp_stdio_config = _stub_validate_mcp_stdio_config
+
+    _astrbot_mod = types.ModuleType("astrbot")
+    _api_mod = types.ModuleType("astrbot.api")
+    _event_mod = types.ModuleType("astrbot.api.event")
+    _star_mod = types.ModuleType("astrbot.api.star")
+    _core_mod = types.ModuleType("astrbot.core")
+    _agent_mod = types.ModuleType("astrbot.core.agent")
+    _mcp_mod = types.ModuleType("astrbot.core.agent.mcp_client")
+
+    class _StubLogger:
+        def info(self, *args, **kwargs): pass
+        def warning(self, *args, **kwargs): pass
+        def error(self, *args, **kwargs): pass
+
+    class _StubMessageEventResult:
+        def __init__(self) -> None:
+            self._text = ""
+        def message(self, text: str):
+            self._text = text
+            return self
+        def use_t2i(self, _flag: bool):
+            return self
+        def get_plain_text(self) -> str:
+            return self._text
+
+    class _StubFilter:
+        class PermissionType:
+            ADMIN = "admin"
+        @staticmethod
+        def permission_type(_perm):
+            return lambda fn: fn
+        @staticmethod
+        def command_group(_name):
+            def deco(fn):
+                fn.command = lambda _sub: (lambda inner: inner)
+                return fn
+            return deco
+
+    class _StubStar:
+        def __init__(self, context) -> None:
+            self.context = context
+
+    class _StubStarTools:
+        @staticmethod
+        def get_data_dir(name: str) -> str:
+            return str(Path(tempfile.gettempdir()) / name)
+
+    _api_mod.AstrBotConfig = dict
+    _api_mod.logger = _StubLogger()
+    _event_mod.AstrMessageEvent = object
+    _event_mod.MessageEventResult = _StubMessageEventResult
+    _event_mod.filter = _StubFilter
+    _star_mod.Context = object
+    _star_mod.Star = _StubStar
+    _star_mod.StarTools = _StubStarTools
+    _mcp_mod.validate_mcp_stdio_config = validate_mcp_stdio_config
+
+    for _name, _mod in [
+        ("astrbot", _astrbot_mod),
+        ("astrbot.api", _api_mod),
+        ("astrbot.api.event", _event_mod),
+        ("astrbot.api.star", _star_mod),
+        ("astrbot.core", _core_mod),
+        ("astrbot.core.agent", _agent_mod),
+        ("astrbot.core.agent.mcp_client", _mcp_mod),
+    ]:
+        sys.modules.setdefault(_name, _mod)
+
+try:
+    from astrbot_plugin_self_evolution_bridge.bridge import (
+        PRESET_SAFE_RW,
+        PRESET_SANDBOX_SUBAGENT,
+        BridgeConfig,
+        BridgeError,
+        SelfEvolutionBridge,
+        build_mcp_server_config,
+        parse_node_major,
+        validate_bundle_hash,
+        validate_lane_id,
+    )
+    from astrbot_plugin_self_evolution_bridge.main import SelfEvolutionBridgePlugin
+except ImportError:
+    _pkg_spec = importlib.util.spec_from_file_location(
+        "astrbot_plugin_self_evolution_bridge",
+        _PLUGIN_ROOT / "__init__.py",
+        submodule_search_locations=[str(_PLUGIN_ROOT)],
+    )
+    assert _pkg_spec and _pkg_spec.loader
+    _pkg_mod = importlib.util.module_from_spec(_pkg_spec)
+    sys.modules["astrbot_plugin_self_evolution_bridge"] = _pkg_mod
+    _pkg_spec.loader.exec_module(_pkg_mod)
+    from astrbot_plugin_self_evolution_bridge.bridge import (
+        PRESET_SAFE_RW,
+        PRESET_SANDBOX_SUBAGENT,
+        BridgeConfig,
+        BridgeError,
+        SelfEvolutionBridge,
+        build_mcp_server_config,
+        parse_node_major,
+        validate_bundle_hash,
+        validate_lane_id,
+    )
+    from astrbot_plugin_self_evolution_bridge.main import SelfEvolutionBridgePlugin
 
 
 class FakeEvent:
@@ -299,6 +414,41 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
         ]:
             with self.assertRaises(BridgeError):
                 BridgeConfig.from_mapping(bad_cfg, self.tmp)
+
+    def test_metadata_schema_and_gitignore_consistency(self) -> None:
+        metadata = (_PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
+        self.assertIn("name: astrbot_plugin_self_evolution_bridge", metadata)
+        self.assertIn("version: 0.1.0", metadata)
+        self.assertIn('astrbot_version: ">=4.30.0"', metadata)
+
+        schema = json.loads((_PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
+        expected_keys = {
+            "server_name",
+            "preset",
+            "workspace_name",
+            "workspace_root_override",
+            "data_dir_override",
+            "node_command",
+            "wse_cli_path",
+            "sandbox_engine",
+            "bwrap_path",
+            "max_wait_ms",
+        }
+        self.assertEqual(set(schema.keys()), expected_keys)
+        self.assertEqual(schema["preset"]["default"], PRESET_SAFE_RW)
+        self.assertEqual(schema["preset"]["options"], [PRESET_SAFE_RW, PRESET_SANDBOX_SUBAGENT])
+        self.assertEqual(schema["sandbox_engine"]["default"], "auto")
+        self.assertEqual(schema["max_wait_ms"]["default"], 25000)
+        cfg_defaults = BridgeConfig.from_mapping(
+            {k: v["default"] for k, v in schema.items()},
+            self.tmp,
+        )
+        self.assertEqual(cfg_defaults.preset, PRESET_SAFE_RW)
+        self.assertEqual(cfg_defaults.max_wait_ms, 25000)
+
+        gitignore = (_PLUGIN_ROOT / ".gitignore").read_text(encoding="utf-8")
+        for pattern in ("__pycache__/", "*.pyc", "data/", ".pytest_cache/"):
+            self.assertIn(pattern, gitignore)
 
     async def test_real_cli_smoke_if_available(self) -> None:
         cli = os.environ.get("TEST_WSE_CLI_PATH", "").strip()
