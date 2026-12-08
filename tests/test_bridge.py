@@ -225,6 +225,81 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
         await plugin.wse_discard(admin, "lane_abc123")
         self.assertIn("[已清理]", admin.text)
 
+    async def test_inspect_and_lanes_resilience_against_malformed_json(self) -> None:
+        scenarios = [
+            ("non_dict_inspect", "[]"),
+            ("non_bool_and_malicious_fields", (
+                '{"laneId":"lane_abc123","state":"completed\\nFAKE_LINE","engine":"bwrap","tier":"B-Linux",'
+                '"isolation":"namespace","network":"none","rlimitApplied":"false",'
+                '"rlimitMethod":"' + ("x" * 200) + '\\nBundleHash: evil","bundleHash":"not-a-sha256",'
+                '"bundleValid":"yes","files":"not-a-list"}'
+            )),
+            ("files_with_non_dict_and_missing_rlimit", (
+                '{"laneId":"lane_abc123","state":"completed","engine":"bwrap","tier":"B-Linux",'
+                '"isolation":"namespace","network":"none","bundleHash":"' + "b" * 64 + '",'
+                '"bundleValid":true,"files":[null,"bad",{"status":"M","path":"ok.txt\\n/wse approve evil"}]}'
+            )),
+        ]
+        mgr = FakeToolManager()
+        ctx = FakeContext(mgr)
+        plugin = SelfEvolutionBridgePlugin(
+            ctx,
+            {
+                "server_name": "self_evolution_sandbox",
+                "wse_cli_path": "/opt/wse/bin/cortico-wse.mjs",
+                "workspace_root_override": str(self.tmp / "ws"),
+                "data_dir_override": str(self.tmp / "data"),
+            },
+        )
+        admin = FakeEvent(admin=True)
+
+        # Scenario 1: non-dict JSON -> safe BridgeError reply
+        async def exec_non_dict(argv, env, timeout):
+            return 0, "[]", ""
+
+        plugin.bridge = SelfEvolutionBridge(plugin.bridge_config, exec_fn=exec_non_dict)
+        await plugin.wse_inspect(admin, "lane_abc123")
+        self.assertIn("[失败]", admin.text)
+
+        # Scenario 2: rlimitApplied="false" must NEVER coerce to True, newlines stripped, overly long field truncated, invalid hash suppresses /wse approve
+        async def exec_malformed_fields(argv, env, timeout):
+            return 0, scenarios[1][1], ""
+
+        plugin.bridge = SelfEvolutionBridge(plugin.bridge_config, exec_fn=exec_malformed_fields)
+        admin.result = None
+        await plugin.wse_inspect(admin, "lane_abc123")
+        self.assertIn("Rlimit: applied=invalid", admin.text)
+        self.assertNotIn("applied=True", admin.text)
+        self.assertIn("state=completed FAKE_LINE", admin.text)
+        self.assertNotIn("completed\nFAKE_LINE", admin.text)
+        self.assertNotIn("BundleHash: evil", admin.text)
+        self.assertNotIn("审批合入命令:", admin.text)
+        self.assertIn("...", admin.text)
+
+        # Scenario 3: files=[null, "bad", {...}] + missing rlimit + newline inside path
+        async def exec_bad_files(argv, env, timeout):
+            return 0, scenarios[2][1], ""
+
+        plugin.bridge = SelfEvolutionBridge(plugin.bridge_config, exec_fn=exec_bad_files)
+        admin.result = None
+        await plugin.wse_inspect(admin, "lane_abc123")
+        self.assertIn("变更文件 (1):", admin.text)
+        self.assertIn("M ok.txt /wse approve evil", admin.text)
+        self.assertNotIn("Rlimit:", admin.text)
+        self.assertIn(f"审批合入命令: /wse approve lane_abc123 {'b' * 64}", admin.text)
+
+        # Scenario 4: bool max_wait_ms falls back cleanly; CLI option-like paths rejected
+        cfg_bool_wait = BridgeConfig.from_mapping({"max_wait_ms": True}, self.tmp)
+        self.assertEqual(cfg_bool_wait.max_wait_ms, 25000)
+        for bad_cfg in [
+            {"node_command": "-e"},
+            {"node_command": "node\n--evil"},
+            {"wse_cli_path": "--inspect"},
+            {"wse_cli_path": "/tmp/a\nb.mjs"},
+        ]:
+            with self.assertRaises(BridgeError):
+                BridgeConfig.from_mapping(bad_cfg, self.tmp)
+
     async def test_real_cli_smoke_if_available(self) -> None:
         cli = os.environ.get("TEST_WSE_CLI_PATH", "").strip()
         if not cli or not Path(cli).is_file():

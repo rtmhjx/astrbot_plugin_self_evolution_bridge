@@ -108,14 +108,22 @@ class BridgeConfig:
             str(raw.get("data_dir_override", "") or ""),
         )
         node_cmd = str(raw.get("node_command", "node") or "node").strip()
+        if not node_cmd or re.search(r"[\x00\r\n]", node_cmd) or node_cmd.startswith("-"):
+            raise BridgeError("node_command 不能包含换行或以 - 开头。")
         cli_path = str(raw.get("wse_cli_path", "") or os.environ.get("CORTICO_WSE_CLI", "")).strip()
+        if cli_path and (re.search(r"[\x00\r\n]", cli_path) or cli_path.startswith("-")):
+            raise BridgeError("wse_cli_path 不能包含换行或以 - 开头。")
         bwrap_path = str(raw.get("bwrap_path", "") or os.environ.get("CORTICO_WSE_BWRAP_PATH", "")).strip()
         if bwrap_path and (_CTRL_OR_SPACE_RE.search(bwrap_path) or not Path(bwrap_path).is_absolute()):
             raise BridgeError("bwrap_path 必须为无空白、无控制字符的绝对路径。")
-        try:
-            max_wait = max(1000, min(int(raw.get("max_wait_ms", 25000)), 60000))
-        except (TypeError, ValueError):
+        raw_wait = raw.get("max_wait_ms", 25000)
+        if isinstance(raw_wait, bool):
             max_wait = 25000
+        else:
+            try:
+                max_wait = max(1000, min(int(raw_wait), 60000))
+            except (TypeError, ValueError):
+                max_wait = 25000
         return cls(server_name, preset, ws_root, wse_data_dir, node_cmd, cli_path, engine, bwrap_path, max_wait)
 
     def cli_argv(self, subargs: list[str]) -> list[str]:
@@ -209,24 +217,38 @@ class SelfEvolutionBridge:
         return {"ok": code == 0 and major is not None and major >= NODE_MIN_MAJOR, "version": raw or "unknown", "major": major}
 
     async def probe_sandbox(self) -> dict[str, Any]:
-        return await self._run_json(["sandbox", "probe", "--json"], timeout=20.0)
+        res = await self._run_json(["sandbox", "probe", "--json"], timeout=20.0)
+        if not isinstance(res, dict):
+            raise BridgeError("cortico-wse sandbox probe 返回格式无效（非 JSON 对象）。")
+        return res
 
     async def list_lanes(self) -> list[dict[str, Any]]:
         self.ensure_dirs()
         res = await self._run_json(["lane", "list", "--data-dir", str(self.config.wse_data_dir), "--json"])
-        return res if isinstance(res, list) else []
+        if not isinstance(res, list):
+            return []
+        return [item for item in res if isinstance(item, dict)]
 
     async def inspect_lane(self, lane_id: str) -> dict[str, Any]:
-        return await self._run_json(["lane", "inspect", validate_lane_id(lane_id), "--data-dir", str(self.config.wse_data_dir), "--json"])
+        res = await self._run_json(["lane", "inspect", validate_lane_id(lane_id), "--data-dir", str(self.config.wse_data_dir), "--json"])
+        if not isinstance(res, dict):
+            raise BridgeError("cortico-wse lane inspect 返回格式无效（非 JSON 对象）。")
+        return res
 
     async def approve_lane(self, lane_id: str, bundle_hash: str) -> dict[str, Any]:
         self.ensure_dirs()
-        return await self._run_json([
+        res = await self._run_json([
             "lane", "apply", validate_lane_id(lane_id),
             "--approve-hash", validate_bundle_hash(bundle_hash),
             "--target", str(self.config.workspace_root),
             "--data-dir", str(self.config.wse_data_dir), "--json",
         ], timeout=60.0)
+        if not isinstance(res, dict):
+            raise BridgeError("cortico-wse lane apply 返回格式无效（非 JSON 对象）。")
+        return res
 
     async def discard_lane(self, lane_id: str) -> dict[str, Any]:
-        return await self._run_json(["lane", "discard", validate_lane_id(lane_id), "--data-dir", str(self.config.wse_data_dir), "--json"])
+        res = await self._run_json(["lane", "discard", validate_lane_id(lane_id), "--data-dir", str(self.config.wse_data_dir), "--json"])
+        if not isinstance(res, dict):
+            raise BridgeError("cortico-wse lane discard 返回格式无效（非 JSON 对象）。")
+        return res

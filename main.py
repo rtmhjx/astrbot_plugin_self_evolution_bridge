@@ -4,15 +4,36 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 from pathlib import Path
+from typing import Any
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
 from astrbot.api.star import Context, Star, StarTools
 
-from .bridge import BridgeConfig, BridgeError, SelfEvolutionBridge, build_mcp_server_config
+from .bridge import (
+    BridgeConfig,
+    BridgeError,
+    SelfEvolutionBridge,
+    build_mcp_server_config,
+    validate_bundle_hash,
+    validate_lane_id,
+)
 
 PLUGIN_NAME = "astrbot_plugin_self_evolution_bridge"
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _safe_text(value: Any, *, max_len: int = 120, default: str = "") -> str:
+    if value is None or isinstance(value, (dict, list, tuple, set)):
+        return default
+    cleaned = _CTRL_CHARS_RE.sub(" ", str(value)).strip()
+    if not cleaned:
+        return default
+    if len(cleaned) > max_len:
+        return cleaned[: max(1, max_len - 3)] + "..."
+    return cleaned
 
 
 def _is_admin(event: AstrMessageEvent) -> bool:
@@ -156,9 +177,19 @@ class SelfEvolutionBridgePlugin(Star):
                 _reply(event, "当前没有沙箱支线。")
                 return
             lines = [f"沙箱支线列表（共 {len(lanes)} 条）:"] + [
-                f"- {l.get('laneId')} | state={l.get('state')} | engine={l.get('engine')}({l.get('tier')}/{l.get('isolation')}) | files={l.get('changedFileCount', 0)} | hash={l.get('bundleHash') or '-'}"
-                for l in lanes
+                (
+                    f"- {_safe_text(l.get('laneId'), max_len=64, default='(unknown)')} | "
+                    f"state={_safe_text(l.get('state'), max_len=24, default='unknown')} | "
+                    f"engine={_safe_text(l.get('engine'), max_len=24, default='unknown')}("
+                    f"{_safe_text(l.get('tier'), max_len=16, default='-')}/"
+                    f"{_safe_text(l.get('isolation'), max_len=16, default='-')}) | "
+                    f"files={l.get('changedFileCount') if isinstance(l.get('changedFileCount'), int) and not isinstance(l.get('changedFileCount'), bool) else 0} | "
+                    f"hash={_safe_text(l.get('bundleHash'), max_len=64, default='-')}"
+                )
+                for l in lanes[:30]
             ]
+            if len(lanes) > 30:
+                lines.append(f"... 其余 {len(lanes) - 30} 条省略")
             _reply(event, "\n".join(lines))
         except BridgeError as exc:
             _reply(event, f"[失败] {exc}")
@@ -174,25 +205,55 @@ class SelfEvolutionBridgePlugin(Star):
             return
         try:
             st = await self.bridge.inspect_lane(lane_id)
-            files = st.get("files") or []
+            raw_files = st.get("files")
+            files = [item for item in raw_files if isinstance(item, dict)] if isinstance(raw_files, list) else []
             hv = st.get("hostVerified") if isinstance(st.get("hostVerified"), dict) else {}
             rlimit_applied = st.get("rlimitApplied") if "rlimitApplied" in st else hv.get("rlimitApplied")
-            rlimit_method = st.get("rlimitMethod") or hv.get("rlimitMethod")
+            raw_method = st.get("rlimitMethod") if st.get("rlimitMethod") is not None else hv.get("rlimitMethod")
+            rlimit_method = _safe_text(raw_method, max_len=48, default="")
+            safe_lane_id = _safe_text(st.get("laneId"), max_len=64, default="(unknown)")
+            raw_hash = _safe_text(st.get("bundleHash"), max_len=80, default="")
+            valid_hash: str | None = None
+            if raw_hash:
+                try:
+                    valid_hash = validate_bundle_hash(raw_hash)
+                except BridgeError:
+                    valid_hash = None
+            valid_lane_cmd: str | None = None
+            try:
+                valid_lane_cmd = validate_lane_id(safe_lane_id)
+            except BridgeError:
+                valid_lane_cmd = None
             lines = [
-                f"Lane: {st.get('laneId')} | state={st.get('state')}",
-                f"Engine: {st.get('engine')} (Tier {st.get('tier')}, isolation={st.get('isolation')}, network={st.get('network')})",
+                f"Lane: {safe_lane_id} | state={_safe_text(st.get('state'), max_len=24, default='unknown')}",
+                (
+                    f"Engine: {_safe_text(st.get('engine'), max_len=24, default='unknown')} "
+                    f"(Tier {_safe_text(st.get('tier'), max_len=16, default='-')}, "
+                    f"isolation={_safe_text(st.get('isolation'), max_len=16, default='-')}, "
+                    f"network={_safe_text(st.get('network'), max_len=16, default='-')})"
+                ),
             ]
             if rlimit_applied is not None or rlimit_method:
-                lines.append(f"Rlimit: applied={bool(rlimit_applied)} method={rlimit_method or 'unknown'}")
+                if isinstance(rlimit_applied, bool):
+                    applied_str = str(rlimit_applied)
+                elif rlimit_applied is None:
+                    applied_str = "unknown"
+                else:
+                    applied_str = "invalid"
+                lines.append(f"Rlimit: applied={applied_str} method={rlimit_method or 'unknown'}")
+            bundle_valid = st.get("bundleValid") if isinstance(st.get("bundleValid"), bool) else "unknown"
             lines.extend([
-                f"BundleHash: {st.get('bundleHash') or '(none)'} (valid={st.get('bundleValid')})",
+                f"BundleHash: {valid_hash or raw_hash or '(none)'} (valid={bundle_valid})",
                 f"变更文件 ({len(files)}):",
-                *[f"  {item.get('status')} {item.get('path')}" for item in files[:25]],
+                *[
+                    f"  {_safe_text(item.get('status'), max_len=8, default='?')} {_safe_text(item.get('path'), max_len=180, default='(invalid)')}"
+                    for item in files[:25]
+                ],
             ])
             if len(files) > 25:
                 lines.append(f"  ... 其余 {len(files) - 25} 项省略")
-            if st.get("bundleHash"):
-                lines.append(f"审批合入命令: /wse approve {st.get('laneId')} {st.get('bundleHash')}")
+            if valid_lane_cmd and valid_hash:
+                lines.append(f"审批合入命令: /wse approve {valid_lane_cmd} {valid_hash}")
             _reply(event, "\n".join(lines))
         except BridgeError as exc:
             _reply(event, f"[失败] {exc}")
