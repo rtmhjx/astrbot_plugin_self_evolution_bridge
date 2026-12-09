@@ -1,8 +1,8 @@
 name: astrbot_plugin_self_evolution_bridge
-display_name: Self-Evolution 安全工作区桥接
+display_name: 超级智能体？(Super Agent?) 安全工作区桥接
 version: 0.1.0
-desc: 将 cortico-world-self-evolution 零依赖 MCP Server 接入 AstrBot，并提供仅限管理员的沙箱探测与支线审批指令。
-description: 将 cortico-world-self-evolution 零依赖 MCP Server 接入 AstrBot，默认安全起步（workspace-write + 沙箱隔离），并提供仅限管理员的 /wse 探测与支线审批入口。
+desc: 为 AstrBot 接入「超级智能体？ / Super Agent?」(cortico-world-self-evolution) 零依赖工作区与 OS 沙箱 MCP Server，并提供仅限管理员的 /wse 探测与支线审批入口。
+description: 为 AstrBot 接入「超级智能体？ / Super Agent?」(cortico-world-self-evolution) 零依赖工作区与 OS 沙箱 MCP Server，默认安全起步（workspace-write + 沙箱隔离），绝不向模型暴露 lane apply，并提供仅限管理员的 /wse 探测、注册与 SHA-256 支线审批入口。
 author: rtmhjx
-repo: https://github.com/rtmhjx/cortico-world-self-evolution
+repo: https://github.com/rtmhjx/astrbot_plugin_self_evolution_bridge
 astrbot_version: ">=4.30.0"

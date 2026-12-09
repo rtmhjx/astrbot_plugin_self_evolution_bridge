@@ -418,8 +418,10 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
     def test_metadata_schema_and_gitignore_consistency(self) -> None:
         metadata = (_PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
         self.assertIn("name: astrbot_plugin_self_evolution_bridge", metadata)
+        self.assertIn("display_name: 超级智能体？(Super Agent?) 安全工作区桥接", metadata)
         self.assertIn("version: 0.1.0", metadata)
         self.assertIn('astrbot_version: ">=4.30.0"', metadata)
+        self.assertIn("超级智能体？(Super Agent?)", SelfEvolutionBridgePlugin.wse_group.__doc__ or "")
 
         schema = json.loads((_PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
         expected_keys = {

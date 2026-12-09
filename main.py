@@ -1,4 +1,4 @@
-"""AstrBot thin admin plugin for cortico-world-self-evolution MCP & Sandbox Lanes."""
+"""AstrBot thin admin plugin for 超级智能体？ / Super Agent? (cortico-world-self-evolution) MCP & Sandbox Lanes."""
 
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ class SelfEvolutionBridgePlugin(Star):
 
     @filter.command_group("wse")
     def wse_group(self) -> None:
-        """Self-Evolution 安全工作区与沙箱支线管理（仅管理员）"""
+        """超级智能体？(Super Agent?) 安全工作区与沙箱支线管理（仅管理员）"""
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @wse_group.command("status")

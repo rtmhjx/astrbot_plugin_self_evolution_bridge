@@ -1,92 +1,108 @@
-# astrbot_plugin_self_evolution_bridge
+# 超级智能体？(Super Agent?) 安全工作区桥接 (`astrbot_plugin_self_evolution_bridge`)
 
-面向 AstrBot `>= 4.30.0` 的极薄伴生管理插件，兼容 `cortico-world-self-evolution >= 2.6.0`（支持多硬链接 `WORKSPACE_HARDLINK_DENIED` 拦截与 `bwrap` / `wsl-bwrap` 内置 `rlimit` 限额）。插件本身不重复实现文件读写与沙箱逻辑，而是把零依赖的 `cortico-wse` MCP stdio Server 安全注册进 AstrBot，并提供**仅限管理员**的沙箱探测与支线审批（Apply Gate）命令。
+> **一句话说明**：这是 **「超级智能体？ / Super Agent?」**（[`cortico-world-self-evolution`](https://github.com/rtmhjx/cortico-world-self-evolution) `>= 2.6.0`）的 **AstrBot `>= 4.30.0` 伴生管理插件**。
+>
+> 插件本身不重复造轮子，而是帮你把零第三方依赖的 `cortico-wse` MCP stdio Server 安全注册进 AstrBot，并提供**仅限管理员**的 `/wse` 探针、配置热注册与沙箱补丁 SHA-256 审批门。
+>
+> - **核心底座仓库（npm / Core）**：[`cortico-world-self-evolution`](https://github.com/rtmhjx/cortico-world-self-evolution)（`v2.6.0`+，Node.js `>= 24`，0 第三方依赖）
+> - **伴生插件仓库（AstrBot Bridge）**：[`astrbot_plugin_self_evolution_bridge`](https://github.com/rtmhjx/astrbot_plugin_self_evolution_bridge)
+> - **兼容性说明**：插件包名 `astrbot_plugin_self_evolution_bridge`、默认 MCP 服务名 `self_evolution_sandbox` 与 `/wse` 指令前缀**保持不变**，可与核心底座无缝对齐。
 
-## 安全边界（公共版默认）
+---
 
-- **零重复造轮子**：文件隔离、版本乐观锁、`.env` 防护、多硬链接拦截与 OS 沙箱均委托给 Node.js 24+ 零第三方依赖的 `cortico-wse`。
-- **默认最安全起步**：默认 `preset=safe-rw`（`--profile public --mode workspace-write`，仅开放读写改 3 工具），按需切换 `sandbox-subagent`（追加 `--subagent --sandbox-only`）；默认不开启 `workspace_run`，**绝不向模型暴露 `lane apply`**。
-- **强隔离目录**：`workspace_root` 与 `wse_data_dir` 强制分离，禁止相同或互相嵌套。
-- **纯管理员审批门**：所有 `/wse` 命令同时受 `@filter.permission_type(ADMIN)` 与运行时 `event.is_admin()` 双重拦截；合入沙箱补丁必须显式传入 64 位 SHA-256 `bundleHash`，由宿主重新计算校验防 TOCTOU。
+## 目录
 
-## 环境要求与安装配置
+- [1. 环境检查（动手前 30 秒确认）](#1-环境检查动手前-30-秒确认)
+- [2. 安装插件](#2-安装插件)
+- [3. `/wse register` 一键接入](#3-wse-register-一键接入)
+- [4. `/wse status` 排障与日常检查](#4-wse-status-排障与日常检查)
+- [5. 沙箱支线完整审批示例（`/wse lanes` → `inspect` → `approve` → `discard`）](#5-沙箱支线完整审批示例wse-lanes--inspect--approve--discard)
+- [6. 配置项、安全默认说明与常见排障](#6-配置项安全默认说明与常见排障)
+- [7. 运行单元测试](#7-运行单元测试)
 
-### 1. 前置要求
+---
 
-- **AstrBot**：`>= 4.30.0`
-- **Node.js**：`>= 24`（在运行 AstrBot 的宿主机执行 `node -v` 确认）
-- **可选强沙箱引擎**（仅使用 `sandbox-subagent` 时需要）：
-  - Linux：rootless Podman、Docker 或可用 `bwrap`（bubblewrap）
-  - Windows：WSL2 + `bwrap`、Podman 或 Docker（原生 Windows AppContainer 留待后续版本）
+## 1. 环境检查（动手前 30 秒确认）
 
-### 2. 安装插件
+在运行 AstrBot 的宿主机终端执行以下命令检查前置条件：
 
-1. 将本插件目录放入 AstrBot 的 `data/plugins/astrbot_plugin_self_evolution_bridge/`（从发布归档包解压或从仓库拉取）。
-2. 重启 AstrBot 或在管理后台重载插件。
-3. 确认插件已加载（日志出现 `[wse-bridge] ready`）。
+1. **AstrBot 版本**：确认 `>= 4.30.0`。
+2. **Node.js `>= 24`（必需）**：
+   ```sh
+   node -v
+   # 期望输出例如: v24.19.0（必须 >= 24）
+   ```
+3. **可选强沙箱引擎**（仅在使用 `sandbox-subagent` 档位时需要；纯读写 `safe-rw` 档位无需容器或 `bwrap`）：
+   - **Linux**：推荐 rootless **Podman**、**Docker** 或可用 **`bwrap`**（bubblewrap）。
+     - 若是 Ubuntu 23.10 / 24.04 等开启了 `kernel.apparmor_restrict_unprivileged_userns=1` 的宿主，系统 `/usr/bin/bwrap` 可能被拦截；若你已通过 AppArmor profile 为某个路径放行（如 `/usr/local/libexec/approved-bwrap`），后面直接填入插件配置 `bwrap_path` 即可。
+   - **Windows**：当前支持 **WSL2 + `bwrap`**（`wsl-bwrap`）、Podman 或 Docker（原生 Windows AppContainer 留待后续版本）。
 
-### 3. 插件配置项（AstrBot WebUI）
+---
 
-| 配置项 | 默认值 | 说明 |
-| --- | --- | --- |
-| `server_name` | `self_evolution_sandbox` | 注册到 AstrBot `mcp_server.json` 的服务名（2~40 位字母、数字、`_`、`-`） |
-| `preset` | `safe-rw` | 安全档位：`safe-rw` 或 `sandbox-subagent` |
-| `workspace_name` | `default` | 相对工作区名，默认自动隔离为 `<plugin_data>/workspaces/<name>` 与 `<plugin_data>/wse-data/<name>` |
-| `workspace_root_override` | `""` | 可选：显式指定绝对工作区目录 |
-| `data_dir_override` | `""` | 可选：显式指定绝对数据与 `lanes` 目录（禁止与工作区重叠或嵌套） |
-| `node_command` | `node` | Node.js 24+ 可执行文件名或路径（须满足 AstrBot stdio 命令白名单） |
-| `wse_cli_path` | `""` | 可选：本机 `cortico-wse.mjs` 绝对路径；留空时通过 `npx -y cortico-world-self-evolution` 拉起 |
-| `sandbox_engine` | `auto` | 沙箱引擎：`auto` / `podman` / `docker` / `bwrap` / `wsl-bwrap`（公共版不自动退回弱隔离） |
-| `bwrap_path` | `""` | 可选：Linux AppArmor 宿主获准的 `bwrap` 绝对路径（自动注入为 `CORTICO_WSE_BWRAP_PATH`） |
-| `max_wait_ms` | `25000` | MCP 工具同步等待上限（`1000`~`60000` ms，默认低于 AstrBot `read_timeout_seconds`） |
+## 2. 安装插件
 
-### 4. 完成注册
+1. **放入插件目录**：将本插件完整目录放到 AstrBot 的插件目录：
+   ```text
+   <AstrBot根目录>/data/plugins/astrbot_plugin_self_evolution_bridge/
+   ```
+   （可直接从 Release 压缩包 `astrbot_plugin_self_evolution_bridge-0.1.0.zip` 解压，或 `git clone https://github.com/rtmhjx/astrbot_plugin_self_evolution_bridge.git`）。
+2. **重启或重载**：重启 AstrBot 或在管理后台重载插件。
+3. **核对启动日志**：在 AstrBot 控制台看到类似日志即表示插件加载成功：
+   ```text
+   [wse-bridge] ready | node=v24.19.0 strongSandbox=True recommended=bwrap(B-Linux)
+   ```
 
-配置完成后，以 AstrBot 管理员身份发送：
+---
+
+## 3. `/wse register` 一键接入
+
+插件加载后，在 AstrBot WebUI 中按需调整配置（绝大多数用户**保持默认**即可直接使用），随后由 **AstrBot 管理员**在任意已挂载机器人会话里发送指令：
+
+### 方式 A：默认最安全起步（纯文件读写改，3 工具）
 
 ```text
-/wse status
 /wse register
 ```
 
-如需直接启用沙箱子代理档位，可指定参数：`/wse register sandbox-subagent`。
+等价于 `/wse register safe-rw`。插件会自动生成并通过 AstrBot `validate_mcp_stdio_config` 校验，写入 `mcp_server.json` 并热启 MCP 服务，默认仅暴露：
+- `workspace_read`、`workspace_write`、`workspace_edit`（严格限制在独立工作区内，禁读 `.env`，拦截多硬链接）。
 
-## `preset` 两档安全对比
+### 方式 B：开启无网 OS 沙箱支线（5 工具，仍禁止宿主直跑命令）
+
+```text
+/wse register sandbox-subagent
+```
+
+额外追加 `--subagent --sandbox-only --sandbox-engine auto`，向模型开放 `workspace_subagent`（强制要求 `sandbox: true`）与 `workspace_job`，让模型能在无网 OS 沙箱里执行命令与测试并生成待审补丁，但**依然关闭 `workspace_run`**，且**绝不暴露 `lane apply`**。
+
+注册成功返回示例：
+
+```text
+[成功] 已注册并启动 MCP 服务 self_evolution_sandbox（preset=sandbox-subagent，profile=public）。
+当前状态: self_evolution_sandbox: 运行中（5 工具: workspace_read, workspace_write, workspace_edit, workspace_job, workspace_subagent）
+```
+
+### 两档安全对比速览
 
 | 对比维度 | `safe-rw`（默认） | `sandbox-subagent` |
 | --- | --- | --- |
 | **核心 MCP 参数** | `--profile public --mode workspace-write` | 额外追加 `--subagent --sandbox-only --sandbox-engine <engine>` |
-| **暴露给模型的工具** | `workspace_read`、`workspace_write`、`workspace_edit`（3 个） | 上述 3 个 + `workspace_subagent`、`workspace_job`（5 个） |
+| **暴露给模型的工具** | `workspace_read`、`workspace_write`、`workspace_edit`（3 个） | 上述 3 个 + `workspace_job`、`workspace_subagent`（5 个） |
 | **`workspace_run`（宿主直跑命令）** | 关闭 | 关闭 |
-| **`lane apply`（补丁合入）** | 绝不暴露给模型 | 绝不暴露给模型（仅管理员 `/wse approve`） |
-| **多硬链接与 `.env` 防护** | 开启（`WORKSPACE_HARDLINK_DENIED` / `WORKSPACE_DEPLOYMENT_PATH`） | 开启，且 `ApplyGate` 合入前二次拦截 |
-| **适用场景** | 仅允许模型在独立目录读写改文件 | 允许模型在无网 OS 沙箱支线中跑脚本/测试并产出补丁待审 |
+| **`lane apply`（补丁合入工作区）** | 绝不暴露给模型 | 绝不暴露给模型（仅管理员 `/wse approve`） |
+| **多硬链接与 `.env` 防护** | 开启（`WORKSPACE_HARDLINK_DENIED` / `WORKSPACE_DEPLOYMENT_PATH`） | 开启，且宿主 `ApplyGate` 合入前二次拦截 |
 
-## Linux AppArmor userns 与 `CORTICO_WSE_BWRAP_PATH`
+---
 
-Ubuntu 23.10 / 24.04 等发行版默认开启 `kernel.apparmor_restrict_unprivileged_userns=1`，直接调用 `/usr/bin/bwrap` 会被内核拦截，`/wse status` 会诚实显示 `bwrap 状态: UNAVAILABLE`。
+## 4. `/wse status` 排障与日常检查
 
-若宿主机已通过 AppArmor profile 为指定路径的 `bwrap` 放行 userns，无需修改插件或 `cortico-wse` 代码：
+遇到环境不确定或刚修改了 `bwrap_path` / `wse_cli_path` 后，管理员发送：
 
-1. 在插件配置中将 `bwrap_path` 设为该获准的绝对路径（例如 `/usr/local/libexec/approved-bwrap`），或在运行 AstrBot 的环境中设置 `CORTICO_WSE_BWRAP_PATH`。
-2. 插件会自动把该变量注入给 `cortico-wse sandbox probe` 与 MCP stdio 子进程。
-3. 安全约定：`bwrap_path` 必须是无空白、无控制字符的绝对路径；无效路径会在 `cortico-wse` 侧 fail-closed 报错，**不会**静默回退到 `PATH` 中的 `bwrap`。
-4. 启动 `bwrap` / `wsl-bwrap` 支线时，`cortico-wse` 会自动套用内置 `rlimit` 硬限额（优先 `prlimit`，无则回退静态 POSIX `ulimit`），并在 `/wse inspect` 中展示实测结果。
+```text
+/wse status
+```
 
-## 管理员命令速查与示例输出
-
-| 命令 | 用途 |
-| --- | --- |
-| `/wse status` | 检查 Node >= 24、强沙箱引擎探测结果与当前 MCP 运行态工具清单 |
-| `/wse register [safe-rw\|sandbox-subagent]` | 生成并通过 AstrBot `validate_mcp_stdio_config` 校验的配置，写入 `mcp_server.json` 并热启 |
-| `/wse lanes` | 列出当前 `wse_data_dir` 中的沙箱支线及 `bundleHash` |
-| `/wse inspect <laneId>` | 查看变更文件清单、沙箱引擎与 `rlimit` 生效状态、哈希校验与审批命令 |
-| `/wse approve <laneId> <bundleHash>` | 校验 64 位 SHA-256 `bundleHash` 后安全合入工作区 |
-| `/wse discard <laneId>` | 清理废弃或已完成合入的沙箱支线 |
-
-### 脱敏示例输出
-
-**1. `/wse status`**
+**正常状态脱敏示例输出**：
 
 ```text
 Node.js: v24.19.0 (OK)
@@ -99,21 +115,37 @@ bwrap 状态: AVAILABLE (/usr/local/libexec/approved-bwrap)
 MCP 挂载: self_evolution_sandbox: 运行中（5 工具: workspace_read, workspace_write, workspace_edit, workspace_job, workspace_subagent）
 ```
 
-**2. `/wse register sandbox-subagent`**
+> **快速排查要点**：
+> - 若 `Node.js` 显示 `需 >=24`：升级宿主机 Node.js 24+，或在配置项 `node_command` 指向正确可执行名。
+> - 若 `强沙箱可用: NO`：说明未探测到可用 Podman / Docker / `bwrap`；在 Ubuntu 宿主请重点检查下一节 AppArmor `bwrap_path` 设置。
+> - 若 `MCP 挂载` 显示 `未注册`：发送一次 `/wse register` 即可。
+
+---
+
+## 5. 沙箱支线完整审批示例（`/wse lanes` → `inspect` → `approve` → `discard`）
+
+当模型在 `sandbox-subagent` 模式下完成一次沙箱任务后，改动**不会**直接写入你的工作区，而是打包为带确定性 `bundleHash` 与分层证据的补丁包。管理员按以下 4 步可照抄操作完成人工验收：
+
+### 第 1 步：列出待审批支线
 
 ```text
-[成功] 已注册并启动 MCP 服务 self_evolution_sandbox（preset=sandbox-subagent，profile=public）。
-当前状态: self_evolution_sandbox: 运行中（5 工具: workspace_read, workspace_write, workspace_edit, workspace_job, workspace_subagent）
+/wse lanes
 ```
 
-**3. `/wse lanes`**
+示例输出：
 
 ```text
 沙箱支线列表（共 1 条）:
 - lane_a1b2c3d4 | state=completed | engine=bwrap(B-Linux/namespace) | files=1 | hash=223980b036a37d9af6a3ac3dbd7670971a8d0bc6298ffb874b70ad1ecfcaab3d
 ```
 
-**4. `/wse inspect lane_a1b2c3d4`**
+### 第 2 步：检查变更文件、`rlimit` 与审批哈希
+
+```text
+/wse inspect lane_a1b2c3d4
+```
+
+示例输出：
 
 ```text
 Lane: lane_a1b2c3d4 | state=completed
@@ -125,30 +157,81 @@ BundleHash: 223980b036a37d9af6a3ac3dbd7670971a8d0bc6298ffb874b70ad1ecfcaab3d (va
 审批合入命令: /wse approve lane_a1b2c3d4 223980b036a37d9af6a3ac3dbd7670971a8d0bc6298ffb874b70ad1ecfcaab3d
 ```
 
-**5. `/wse approve` 与 `/wse discard`**
+> 留意 `Engine`（确认 `network=none`）、`Rlimit`（`bwrap` / `wsl-bwrap` 自动套用 `prlimit` 或 POSIX `ulimit` 硬限额）与 `BundleHash`（`valid=True`），并复制末尾现成的 `/wse approve ...` 指令。
+
+### 第 3 步：显式传入 64 位 SHA-256 审批合入
+
+```text
+/wse approve lane_a1b2c3d4 223980b036a37d9af6a3ac3dbd7670971a8d0bc6298ffb874b70ad1ecfcaab3d
+```
+
+示例输出：
 
 ```text
 [已合入] lane=lane_a1b2c3d4 method=pure-js files=1 hash=223980b036a37d9af6a3ac3dbd7670971a8d0bc6298ffb874b70ad1ecfcaab3d
+```
+
+> 合入时宿主 `ApplyGate` 会重新全量计算 `bundleHash`（防 TOCTOU），并拦截 `..` 路径穿越、`.git`、软链接、多硬链接（`WORKSPACE_HARDLINK_DENIED`）与未授权权限位变更。
+
+### 第 4 步：清理已完成或不需要的支线
+
+```text
+/wse discard lane_a1b2c3d4
+```
+
+示例输出：
+
+```text
 [已清理] lane=lane_a1b2c3d4
 ```
 
-## 常见问题排障
+---
 
-- **`Node.js: ... (需 >=24)` 或未找到 `node` / `npx`**：宿主机需安装 Node.js 24+ 并确保在 AstrBot 进程的 `PATH` 中，或在插件配置中填写合法的 `node_command`。
-- **`AstrBot MCP stdio 配置校验未通过`**：AstrBot 内置 `validate_mcp_stdio_config` 限制允许的 stdio 启动命令（默认包含 `node`、`npx` 等）。若自定义了绝对路径 `node_command`，需按 AstrBot 提示确认白名单策略，或保留默认 `node` 并配置 `wse_cli_path`。
-- **`强沙箱可用: NO` / `WORKSPACE_SANDBOX_UNAVAILABLE`**：宿主机未检测到可用 Podman / Docker / `bwrap`。公共版不会静默降级为弱隔离，请先安装容器运行时或解决 Linux AppArmor userns（配置 `bwrap_path`）。
-- **`工作区目录与 wse 数据目录必须完全分离`**：`workspace_root_override` 与 `data_dir_override` 不可相同或互相包含，避免模型通过文件工具直接读写 `lanes/` 证据与作业状态。
-- **长任务触发 MCP 超时**：保持 `max_wait_ms`（默认 `25000`）小于 AstrBot MCP 客户端的 `read_timeout_seconds`；超时后 `cortico-wse` 会返回运行中 ID 与轮询提示，由模型继续调用 `workspace_job` 查询。
-- **审批失败（`WORKSPACE_LANE_HASH_MISMATCH` / `WORKSPACE_HARDLINK_DENIED`）**：前者表示 `bundleHash` 不匹配或产物在审查后被改写，需重新 `/wse inspect` 核对；后者表示目标文件存在多硬链接（`nlink > 1`），`ApplyGate` 为防跨目录写别名已主动拒绝合入。
+## 6. 配置项、安全默认说明与常见排障
 
-## 运行测试
+### 插件配置项（AstrBot WebUI）
 
-```bash
-python3 -m unittest discover -s tests -v
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `server_name` | `self_evolution_sandbox` | 注册到 AstrBot `mcp_server.json` 的服务名（2~40 位字母、数字、`_`、`-`） |
+| `preset` | `safe-rw` | 默认安全档位：`safe-rw` 或 `sandbox-subagent` |
+| `workspace_name` | `default` | 相对工作区名，默认自动隔离为 `<plugin_data>/workspaces/<name>` 与 `<plugin_data>/wse-data/<name>` |
+| `workspace_root_override` | `""` | 可选：显式指定绝对工作区目录 |
+| `data_dir_override` | `""` | 可选：显式指定绝对数据与 `lanes` 目录（禁止与工作区重叠或互相嵌套） |
+| `node_command` | `node` | Node.js 24+ 可执行文件名或路径（须符合 AstrBot stdio 命令白名单） |
+| `wse_cli_path` | `""` | 可选：本机 `cortico-wse.mjs` 绝对路径；留空时通过 `npx -y cortico-world-self-evolution` 拉起 |
+| `sandbox_engine` | `auto` | 沙箱引擎：`auto` / `podman` / `docker` / `bwrap` / `wsl-bwrap`（公共版不自动退回弱隔离） |
+| `bwrap_path` | `""` | 可选：Linux AppArmor 宿主获准的 `bwrap` 绝对路径（注入为 `CORTICO_WSE_BWRAP_PATH`） |
+| `max_wait_ms` | `25000` | MCP 工具同步等待上限（`1000`~`60000` ms，默认低于 AstrBot `read_timeout_seconds`） |
+
+### 安全默认设计清单
+
+- **默认收敛到 `public` Profile + `workspace-write`**：无论如何配置，插件向 `cortico-wse` 固定传入 `--profile public --mode workspace-write`，并从不开启 `--execute`（不给模型 `workspace_run`）。
+- **工作区与数据目录强制隔离**：`workspace_root` 与 `wse_data_dir` 禁止相同或互相包含，避免模型通过文件工具直接改写 `lanes/` 证据与补丁清单。
+- **纯管理员双重拦截**：全部 `/wse` 命令同时校验 `@filter.permission_type(ADMIN)` 与运行时 `event.is_admin()`，非管理员直接回复拒绝；传入的 `laneId` 与 64 位十六进制 `bundleHash` 也会经过严格白名单正则校验。
+- **`bwrap_path` Fail-Closed 注入**：当配置了 `bwrap_path`（或系统已设 `CORTICO_WSE_BWRAP_PATH`），插件会将其注入给 `sandbox probe` 与 MCP 子进程；若路径非法（非绝对路径、含空白/控制字符或指向不存在的可执行文件），`cortico-wse` 侧直接拒绝而不静默回退 `PATH`。
+
+### 常见问题排障
+
+| 现象 / 报错 | 原因与解决方法 |
+| --- | --- |
+| `Node.js: ... (需 >=24)` 或未找到 `node`/`npx` | 宿主机需安装 Node.js 24+ 并确保位于 AstrBot 进程的 `PATH` 中，或在 `node_command` 中指定合法路径 |
+| `AstrBot MCP stdio 配置校验未通过` | AstrBot `validate_mcp_stdio_config` 限制允许的启动命令（默认含 `node`、`npx` 等）；建议保持 `node_command` 为 `node` 并改填 `wse_cli_path` |
+| `强沙箱可用: NO` / `WORKSPACE_SANDBOX_UNAVAILABLE` | 宿主未安装 Podman / Docker，或 Ubuntu `apparmor_restrict_unprivileged_userns=1` 拦截了 `/usr/bin/bwrap`；在插件配置 `bwrap_path` 填入获准的 `bwrap` 绝对路径后重启或重新 `/wse register` |
+| `工作区目录与 wse 数据目录必须完全分离` | 检查 `workspace_root_override` 与 `data_dir_override` 是否相同或互为父子目录 |
+| 长任务触发 MCP 超时 | 确保 `max_wait_ms`（默认 `25000`）小于 AstrBot MCP 客户端的 `read_timeout_seconds`；超时钳制后模型会自动拿到运行中 ID 与 `workspace_job` 轮询提示 |
+| `WORKSPACE_LANE_HASH_MISMATCH` / `WORKSPACE_HARDLINK_DENIED` | 前者说明审查后补丁内容变更，需重跑 `/wse inspect` 核对新哈希；后者说明目标文件存在多硬链接（`nlink > 1`），`ApplyGate` 已主动阻断跨目录别名写入 |
+
+---
+
+## 7. 运行单元测试
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ```
 
 如需同时运行对本机 `cortico-wse.mjs` 的真实 CLI 冒烟测试，可传入 `TEST_WSE_CLI_PATH`：
 
-```bash
-TEST_WSE_CLI_PATH=/path/to/cortico-wse.mjs python3 -m unittest discover -s tests -v
+```sh
+PYTHONDONTWRITEBYTECODE=1 TEST_WSE_CLI_PATH=/path/to/cortico-wse.mjs python3 -m unittest discover -s tests -v
 ```
