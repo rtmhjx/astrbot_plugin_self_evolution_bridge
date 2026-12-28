@@ -32,7 +32,7 @@
   },
   "wse_cli_path": {
     "type": "string",
-    "description": "本地 cortico-wse.mjs 绝对路径（留空则通过 npx 调用 cortico-world-self-evolution）",
+    "description": "本地 cortico-wse.mjs 绝对路径（留空则通过 npx 调用 cortico-world-super-agent@3.0.0）",
     "default": ""
   },
   "sandbox_engine": {

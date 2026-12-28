@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 _PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
@@ -228,10 +231,24 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("--sandbox-only", sub_entry["args"])
         self.assertNotIn("--execute", sub_entry["args"])
 
-        npx_cfg = BridgeConfig.from_mapping({"wse_cli_path": ""}, self.tmp)
+        with patch.dict(os.environ, {"CORTICO_WSE_CLI": ""}):
+            npx_cfg = BridgeConfig.from_mapping({"wse_cli_path": ""}, self.tmp)
         npx_entry = build_mcp_server_config(npx_cfg)
         validate_mcp_stdio_config(npx_entry)
         self.assertEqual(npx_entry["command"], "npx")
+        package = "cortico-world-super-agent@3.0.0"
+        self.assertEqual(npx_entry["args"][:3], ["-y", package, "mcp"])
+        self.assertEqual(npx_cfg.cli_argv(["sandbox", "probe"])[1:], ["-y", package, "sandbox", "probe"])
+
+    def test_local_cli_takes_precedence_over_environment_and_npx(self) -> None:
+        with patch.dict(os.environ, {"CORTICO_WSE_CLI": "/opt/from-env.mjs"}):
+            for override in ("", "/opt/explicit.mjs"):
+                cfg = BridgeConfig.from_mapping({"wse_cli_path": override}, self.tmp)
+                entry = build_mcp_server_config(cfg)
+                expected = override or "/opt/from-env.mjs"
+                self.assertEqual(entry["command"], "node")
+                self.assertEqual(entry["args"][:2], [expected, "mcp"])
+                self.assertEqual(cfg.cli_argv(["sandbox"]), ["node", expected, "sandbox"])
 
     def test_rejects_overlapping_paths_and_injection_inputs(self) -> None:
         with self.assertRaises(BridgeError):
@@ -419,7 +436,7 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
         metadata = (_PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
         self.assertIn("name: astrbot_plugin_self_evolution_bridge", metadata)
         self.assertIn("display_name: 超级智能体？(Super Agent?) 安全工作区桥接", metadata)
-        self.assertIn("version: 0.1.0", metadata)
+        self.assertIn("version: 0.1.1", metadata)
         self.assertIn('astrbot_version: ">=4.30.0"', metadata)
         self.assertIn("超级智能体？(Super Agent?)", SelfEvolutionBridgePlugin.wse_group.__doc__ or "")
 
@@ -452,10 +469,64 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
         for pattern in ("__pycache__/", "*.pyc", "data/", ".pytest_cache/"):
             self.assertIn(pattern, gitignore)
 
+    @unittest.skipUnless(os.environ.get("TEST_WSE_NPX") == "1", "set TEST_WSE_NPX=1 to exercise npx")
+    async def test_default_npx_probe_and_mcp_tools(self) -> None:
+        with patch.dict(os.environ, {"CORTICO_WSE_CLI": ""}):
+            cfg = BridgeConfig.from_mapping({}, self.tmp)
+        bridge = SelfEvolutionBridge(cfg)
+        bridge.ensure_dirs()
+        self.assertIn("engines", await bridge.probe_sandbox())
+        self.assertEqual(await bridge.list_lanes(), [])
+        entry = build_mcp_server_config(cfg)
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "bridge-test", "version": "1.0.0"},
+            }},
+            {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        ]
+        result = await asyncio.to_thread(
+            subprocess.run, [shutil.which(entry["command"]) or entry["command"], *entry["args"]],
+            cwd=_PLUGIN_ROOT, env={**os.environ, **entry["env"]}, timeout=30,
+            input="".join(json.dumps(req) + "\n" for req in requests),
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        by_id = {msg["id"]: msg["result"] for msg in replies if "id" in msg}
+        self.assertEqual(by_id[1]["serverInfo"]["name"], "cortico-world-super-agent")
+        tools = {tool["name"] for tool in by_id[2]["tools"]}
+        self.assertIn("workspace_read", tools)
+        self.assertNotIn("workspace_run", tools)
+
+    async def test_register_replaces_stale_npx_entry_only(self) -> None:
+        mgr = FakeToolManager()
+        current = "self_evolution_sandbox"
+        other = {"command": "node", "args": ["another.mjs"]}
+        mgr.doc = {"mcpServers": {
+            current: {"command": "npx", "args": ["-y", "cortico-world-self-evolution", "mcp"]},
+            "other": other,
+        }}
+        mgr.mcp_server_runtime_view[current] = SimpleNamespace()
+        with patch.dict(os.environ, {"CORTICO_WSE_CLI": ""}):
+            plugin = SelfEvolutionBridgePlugin(FakeContext(mgr), {
+                "workspace_root_override": str(self.tmp / "ws"),
+                "data_dir_override": str(self.tmp / "data"),
+            })
+        admin = FakeEvent(admin=True)
+        await plugin.wse_register(admin, "safe-rw")
+        saved = mgr.doc["mcpServers"]
+        self.assertEqual(saved["other"], other)
+        self.assertEqual(saved[current]["args"][:3], ["-y", "cortico-world-super-agent@3.0.0", "mcp"])
+        self.assertEqual(mgr.disabled, [current])
+        self.assertEqual(mgr.enabled, [(current, saved[current])])
+
     async def test_real_cli_smoke_if_available(self) -> None:
         cli = os.environ.get("TEST_WSE_CLI_PATH", "").strip()
-        if not cli or not Path(cli).is_file():
+        if not cli:
             self.skipTest("TEST_WSE_CLI_PATH not provided")
+        self.assertTrue(Path(cli).is_file(), f"Missing CLI: {cli}")
         cfg = BridgeConfig.from_mapping(
             {
                 "wse_cli_path": cli,

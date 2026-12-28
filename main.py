@@ -1,4 +1,4 @@
-"""AstrBot thin admin plugin for 超级智能体？ / Super Agent? (cortico-world-self-evolution) MCP & Sandbox Lanes."""
+"""AstrBot thin admin plugin for 超级智能体？ / Super Agent? (cortico-world-super-agent) MCP & Sandbox Lanes."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
 from astrbot.api.star import Context, Star, StarTools
 
 from .bridge import (
+    DEFAULT_NPX_PACKAGE,
     BridgeConfig,
     BridgeError,
     SelfEvolutionBridge,
@@ -130,7 +131,7 @@ class SelfEvolutionBridgePlugin(Star):
             bwrap_exe = f" ({bwrap.get('executable')})" if bwrap.get("executable") else ""
             _reply(event, "\n".join([
                 f"Node.js: {node_info['version']} ({'OK' if node_info['ok'] else '需 >=24'})",
-                f"CLI: {self.bridge_config.wse_cli_path or 'npx cortico-world-self-evolution'}",
+                f"CLI: {self.bridge_config.wse_cli_path or 'npx -y ' + DEFAULT_NPX_PACKAGE}",
                 f"工作区: {self.bridge_config.workspace_root}",
                 f"数据目录: {self.bridge_config.wse_data_dir}",
                 f"强沙箱可用: {'YES' if probe.get('strongAvailable') else 'NO'}",

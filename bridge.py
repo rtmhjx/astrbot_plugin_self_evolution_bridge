@@ -1,4 +1,4 @@
-"""Core CLI/MCP bridge helpers for cortico-world-self-evolution (public profile)."""
+"""Core CLI/MCP bridge helpers for cortico-world-super-agent (public profile)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _WORKSPACE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$")
 _LANE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$")
 _BUNDLE_HASH_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _CTRL_OR_SPACE_RE = re.compile(r"[\x00-\x1f\x7f\s]")
-_DEFAULT_NPX_PACKAGE = "cortico-world-self-evolution"
+DEFAULT_NPX_PACKAGE = "cortico-world-super-agent@3.0.0"
 
 ExecFn = Callable[[list[str], dict[str, str], float], Awaitable[tuple[int, str, str]]]
 
@@ -129,7 +129,7 @@ class BridgeConfig:
     def cli_argv(self, subargs: list[str]) -> list[str]:
         if self.wse_cli_path:
             return [self.node_command, self.wse_cli_path, *subargs]
-        return [shutil.which("npx") or "npx", "-y", _DEFAULT_NPX_PACKAGE, *subargs]
+        return [shutil.which("npx") or "npx", "-y", DEFAULT_NPX_PACKAGE, *subargs]
 
     def cli_env(self) -> dict[str, str]:
         env = {**os.environ, "CORTICO_WSE_PROFILE": "public"}
@@ -154,7 +154,7 @@ def build_mcp_server_config(
     if chosen == PRESET_SANDBOX_SUBAGENT:
         mcp_args.extend(["--subagent", "--sandbox-only", "--sandbox-engine", cfg.sandbox_engine])
     command = cfg.node_command if cfg.wse_cli_path else "npx"
-    args = [cfg.wse_cli_path, *mcp_args] if cfg.wse_cli_path else ["-y", _DEFAULT_NPX_PACKAGE, *mcp_args]
+    args = [cfg.wse_cli_path, *mcp_args] if cfg.wse_cli_path else ["-y", DEFAULT_NPX_PACKAGE, *mcp_args]
     env: dict[str, str] = {"CORTICO_WSE_PROFILE": "public"}
     if cfg.bwrap_path:
         env["CORTICO_WSE_BWRAP_PATH"] = cfg.bwrap_path

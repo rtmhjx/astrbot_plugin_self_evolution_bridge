@@ -1,10 +1,10 @@
 # 超级智能体？(Super Agent?) 安全工作区桥接 (`astrbot_plugin_self_evolution_bridge`)
 
-> **一句话说明**：这是 **「超级智能体？ / Super Agent?」**（[`cortico-world-self-evolution`](https://github.com/rtmhjx/cortico-world-self-evolution) `>= 2.6.0`）的 **AstrBot `>= 4.30.0` 伴生管理插件**。
+> **一句话说明**：这是 **「超级智能体？ / Super Agent?」**（[`cortico-world-super-agent`](https://github.com/rtmhjx/cortico-world-super-agent) `3.0.0`）的 **AstrBot `>= 4.30.0` 伴生管理插件**。
 >
 > 插件本身不重复造轮子，而是帮你把零第三方依赖的 `cortico-wse` MCP stdio Server 安全注册进 AstrBot，并提供**仅限管理员**的 `/wse` 探针、配置热注册与沙箱补丁 SHA-256 审批门。
 >
-> - **核心底座仓库（npm / Core）**：[`cortico-world-self-evolution`](https://github.com/rtmhjx/cortico-world-self-evolution)（`v2.6.0`+，Node.js `>= 24`，0 第三方依赖）
+> - **核心底座仓库（npm / Core）**：[`cortico-world-super-agent`](https://github.com/rtmhjx/cortico-world-super-agent)（`v3.0.0`，Node.js `>= 24`，0 第三方依赖）
 > - **伴生插件仓库（AstrBot Bridge）**：[`astrbot_plugin_self_evolution_bridge`](https://github.com/rtmhjx/astrbot_plugin_self_evolution_bridge)
 > - **兼容性说明**：插件包名 `astrbot_plugin_self_evolution_bridge`、默认 MCP 服务名 `self_evolution_sandbox` 与 `/wse` 指令前缀**保持不变**，可与核心底座无缝对齐。
 
@@ -45,7 +45,7 @@
    ```text
    <AstrBot根目录>/data/plugins/astrbot_plugin_self_evolution_bridge/
    ```
-   （可直接从 Release 压缩包 `astrbot_plugin_self_evolution_bridge-0.1.0.zip` 解压，或 `git clone https://github.com/rtmhjx/astrbot_plugin_self_evolution_bridge.git`）。
+   安装修复版时，下载当前分支的源码，解压后将目录名改为 `astrbot_plugin_self_evolution_bridge`。
 2. **重启或重载**：重启 AstrBot 或在管理后台重载插件。
 3. **核对启动日志**：在 AstrBot 控制台看到类似日志即表示插件加载成功：
    ```text
@@ -55,6 +55,10 @@
 ---
 
 ## 3. `/wse register` 一键接入
+
+升级前注册过 MCP 的用户，请重载插件后重新运行 `/wse register`，保留原来使用的档位。旧配置里保存的启动命令不会自动更新。
+
+默认通过 `npx -y cortico-world-super-agent@3.0.0` 启动。首次下载需要连接 npm。离线部署可将 `wse_cli_path` 或环境变量 `CORTICO_WSE_CLI` 指向该包内 `bin/cortico-wse.mjs` 的绝对路径。配置项优先于环境变量。若提示 `Unknown option: --root` 或 `--json`，请先检查是否仍在使用旧的 `wse.mjs`。
 
 插件加载后，在 AstrBot WebUI 中按需调整配置（绝大多数用户**保持默认**即可直接使用），随后由 **AstrBot 管理员**在任意已挂载机器人会话里发送指令：
 
@@ -106,7 +110,7 @@
 
 ```text
 Node.js: v24.19.0 (OK)
-CLI: npx cortico-world-self-evolution
+CLI: npx -y cortico-world-super-agent@3.0.0
 工作区: /srv/astrbot/data/plugin_data/astrbot_plugin_self_evolution_bridge/workspaces/default
 数据目录: /srv/astrbot/data/plugin_data/astrbot_plugin_self_evolution_bridge/wse-data/default
 强沙箱可用: YES
@@ -199,7 +203,7 @@ BundleHash: 223980b036a37d9af6a3ac3dbd7670971a8d0bc6298ffb874b70ad1ecfcaab3d (va
 | `workspace_root_override` | `""` | 可选：显式指定绝对工作区目录 |
 | `data_dir_override` | `""` | 可选：显式指定绝对数据与 `lanes` 目录（禁止与工作区重叠或互相嵌套） |
 | `node_command` | `node` | Node.js 24+ 可执行文件名或路径（须符合 AstrBot stdio 命令白名单） |
-| `wse_cli_path` | `""` | 可选：本机 `cortico-wse.mjs` 绝对路径；留空时通过 `npx -y cortico-world-self-evolution` 拉起 |
+| `wse_cli_path` | `""` | 可选：本机 `cortico-wse.mjs` 绝对路径；留空时通过 `npx -y cortico-world-super-agent@3.0.0` 拉起 |
 | `sandbox_engine` | `auto` | 沙箱引擎：`auto` / `podman` / `docker` / `bwrap` / `wsl-bwrap`（公共版不自动退回弱隔离） |
 | `bwrap_path` | `""` | 可选：Linux AppArmor 宿主获准的 `bwrap` 绝对路径（注入为 `CORTICO_WSE_BWRAP_PATH`） |
 | `max_wait_ms` | `25000` | MCP 工具同步等待上限（`1000`~`60000` ms，默认低于 AstrBot `read_timeout_seconds`） |
@@ -234,4 +238,13 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 TEST_WSE_CLI_PATH=/path/to/cortico-wse.mjs python3 -m unittest discover -s tests -v
+```
+
+验证默认的 npx 启动路径和显式指定的 CLI 路径时，在插件源码目录执行以下命令。测试会在临时目录内完成探测、MCP 初始化和工具发现。
+
+```sh
+npm install --no-save --no-package-lock --ignore-scripts cortico-world-super-agent@3.0.0
+TEST_WSE_NPX=1 npm_config_offline=true \
+  TEST_WSE_CLI_PATH="$PWD/node_modules/cortico-world-super-agent/bin/cortico-wse.mjs" \
+  python3 -m unittest discover -s tests -v
 ```

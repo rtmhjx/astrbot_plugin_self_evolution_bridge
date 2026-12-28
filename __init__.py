@@ -1,6 +1,6 @@
-"""AstrBot thin bridge plugin for cortico-world-self-evolution (public profile)."""
+"""AstrBot thin bridge plugin for cortico-world-super-agent (public profile)."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from .bridge import (
     BridgeConfig,
