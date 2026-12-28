@@ -20,7 +20,10 @@ _PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
 try:
     from astrbot.core.agent.mcp_client import validate_mcp_stdio_config
-except ImportError:  # Standalone CI / host without AstrBot installed
+except ModuleNotFoundError as exc:  # Standalone CI / host without AstrBot installed
+    if exc.name != "astrbot":
+        raise
+
     def _stub_validate_mcp_stdio_config(config: dict) -> None:
         cmd = config.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
@@ -438,7 +441,20 @@ class BridgeUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("display_name: 超级智能体？(Super Agent?) 安全工作区桥接", metadata)
         self.assertIn("version: 0.1.1", metadata)
         self.assertIn('astrbot_version: ">=4.30.0"', metadata)
-        self.assertIn("超级智能体？(Super Agent?)", SelfEvolutionBridgePlugin.wse_group.__doc__ or "")
+        # AstrBot keeps the original help text on the registered handler. The
+        # command group decorator itself returns a RegisteringCommandable.
+        group = SelfEvolutionBridgePlugin.wse_group
+        if hasattr(group, "parent_group"):
+            from astrbot.core.star.star_handler import star_handlers_registry
+
+            handlers = star_handlers_registry.get_handlers_by_module_name(SelfEvolutionBridgePlugin.__module__)
+            matches = [handler for handler in handlers if handler.handler_name == "wse_group"]
+            self.assertEqual(len(matches), 1)
+            self.assertIn(group.parent_group, matches[0].event_filters)
+            help_text = matches[0].desc
+        else:
+            help_text = group.__doc__ or ""
+        self.assertIn("超级智能体？(Super Agent?)", help_text)
 
         schema = json.loads((_PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
         expected_keys = {
